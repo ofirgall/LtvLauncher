@@ -141,6 +141,7 @@ public class MainActivity extends FlutterActivity {
             handler.onCancel(null);
         }
         streamHandlers.clear();
+        ConfigProvider.detach(flutterEngine);
         super.cleanUpFlutterEngine(flutterEngine);
     }
 
@@ -149,6 +150,7 @@ public class MainActivity extends FlutterActivity {
         super.configureFlutterEngine(flutterEngine);
 
         BinaryMessenger messenger = flutterEngine.getDartExecutor().getBinaryMessenger();
+        ConfigProvider.attach(flutterEngine);
 
         new MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler((call, result) -> {
             switch (call.method) {

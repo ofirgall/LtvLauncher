@@ -154,7 +154,26 @@ class BackupService {
         "${now.hour.toString().padLeft(2, '0')}${now.minute.toString().padLeft(2, '0')}${now.second.toString().padLeft(2, '0')}";
     final filename = 'ltv_backup_$timestamp.json';
     final File file = File(path.join(dir.path, filename));
+    final String jsonStr = await buildBackupJson(settingsService);
+    await file.writeAsString(jsonStr);
 
+    // Also attempt writing a copy to public Download folder if accessible
+    try {
+      final downloadDir = Directory('/storage/emulated/0/Download');
+      if (downloadDir.existsSync() && downloadDir.path != dir.path) {
+        final publicFile = File(path.join(downloadDir.path, filename));
+        await publicFile.writeAsString(jsonStr);
+      }
+    } catch (e) {
+      // The backup itself is saved: the copy is a convenience, so a failure is logged, not thrown.
+      debugPrint('Backup copy to the public Download folder failed: $e');
+    }
+
+    return file.path;
+  }
+
+  /// The backup's contents, without writing a file.
+  Future<String> buildBackupJson([SettingsService? settingsService]) async {
     // 1. Fetch complete settings
     final Map<String, dynamic> settingsMap = {};
     if (settingsService != null) {
@@ -206,22 +225,7 @@ class BackupService {
       }).toList(),
     };
 
-    final String jsonStr = const JsonEncoder.withIndent('  ').convert(backupData);
-    await file.writeAsString(jsonStr);
-
-    // Also attempt writing a copy to public Download folder if accessible
-    try {
-      final downloadDir = Directory('/storage/emulated/0/Download');
-      if (downloadDir.existsSync() && downloadDir.path != dir.path) {
-        final publicFile = File(path.join(downloadDir.path, filename));
-        await publicFile.writeAsString(jsonStr);
-      }
-    } catch (e) {
-      // The backup itself is saved: the copy is a convenience, so a failure is logged, not thrown.
-      debugPrint('Backup copy to the public Download folder failed: $e');
-    }
-
-    return file.path;
+    return const JsonEncoder.withIndent('  ').convert(backupData);
   }
 
   /// Imports categories, apps, spacers, and settings from the JSON file.

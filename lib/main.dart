@@ -33,6 +33,7 @@ import 'package:flauncher/providers/notifications_service.dart';
 import 'package:flauncher/providers/watch_next_service.dart';
 import 'package:flauncher/providers/weather_service.dart';
 import 'package:flauncher/providers/backup_service.dart';
+import 'package:flauncher/providers/adb_config_service.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -117,6 +118,10 @@ Future<void> main() async {
               SettingsService settingsService = Provider.of(context, listen: false);
               return AppsService(fLauncherChannel, fLauncherDatabase, settingsService);
             }),
+        Provider<AdbConfigService>(
+            create: (context) => AdbConfigService(context.read<BackupService>(),
+                context.read<SettingsService>(), context.read<AppsService>()),
+            lazy: false),
         ChangeNotifierProvider(create: (_) => LauncherState()),
         ChangeNotifierProvider(create: (_) => NetworkService(fLauncherChannel)),
         ChangeNotifierProvider(
