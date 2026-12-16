@@ -3,6 +3,7 @@ import 'package:flauncher/widgets/settings/inputs_panel.dart';
 import 'package:flauncher/widgets/settings/notifications_panel.dart';
 import 'package:flauncher/providers/tv_inputs_service.dart';
 import 'package:flauncher/providers/notifications_service.dart';
+import 'package:flauncher/providers/look_settings.dart';
 import 'package:flauncher/providers/settings_service.dart';
 import 'package:flauncher/providers/weather_service.dart';
 import 'package:flutter/material.dart';
@@ -66,6 +67,112 @@ class FocusAwareAppBarState extends State<FocusAwareAppBar>
 
   @override
   Widget build(BuildContext context) {
+    // The low layout has everything on the right, over the photo.
+    final bool low = context.select<LookSettings?, bool>((look) => look?.lowRowLayout ?? false);
+    final Widget status = Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      // Settings button (moved to left side)
+      _FocusableIconButton(
+        icon: Icons.settings_outlined,
+        focusNode: _settingsFocusNode,
+        onPressed: () => SettingsPanel.show(context),
+      ),
+      Selector<SettingsService, bool>(
+        selector: (_, settings) => settings.showInputsWidgetInStatusBar,
+        builder: (context, showInputs, _) => showInputs
+          ? Consumer<TvInputsService>(
+              builder: (context, tvInputsService, _) {
+                if (tvInputsService.hasInputs) {
+                  return Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const SizedBox(width: 16),
+                      _FocusableIconButton(
+                        icon: Icons.tv_outlined,
+                        focusNode: _inputsFocusNode,
+                        onPressed: () => showDialog(
+                          context: context,
+                          builder: (_) => const InputsPanel(),
+                        ),
+                      ),
+                    ],
+                  );
+                }
+                return const SizedBox.shrink();
+              },
+            )
+          : const SizedBox.shrink(),
+      ),
+      Selector<SettingsService, (bool, bool)>(
+        selector: (_, settings) => (
+          settings.showNotificationsWidgetInStatusBar,
+          settings.autoHideNotificationsWidget
+        ),
+        builder: (context, settingsState, _) {
+          final (showNotifications, autoHide) = settingsState;
+          return showNotifications
+            ? Consumer<NotificationsService>(
+                builder: (context, notificationsService, _) {
+                  if (notificationsService.hasPermission) {
+                    final count = notificationsService.notifications.length;
+                    if (autoHide && count == 0) {
+                      return const SizedBox.shrink();
+                    }
+                    return Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        const SizedBox(width: 16),
+                        _FocusableIconButton(
+                          icon: count > 0 ? Icons.notifications_active_outlined : Icons.notifications_outlined,
+                          focusNode: _notificationsFocusNode,
+                          badgeCount: count,
+                          onPressed: () => showDialog(
+                            context: context,
+                            builder: (_) => const NotificationsPanel(),
+                          ),
+                        ),
+                      ],
+                    );
+                  }
+                  return const SizedBox.shrink();
+                },
+              )
+            : const SizedBox.shrink();
+        },
+      ),
+      const SizedBox(width: 16),
+      // Network indicator (conditionally shown)
+      Selector<SettingsService, bool>(
+        selector: (_, settings) => settings.showNetworkIndicatorInStatusBar,
+        builder: (context, showNetwork, _) => showNetwork
+          ? const Padding(
+              padding: EdgeInsets.only(right: 12),
+              child: NetworkWidget(),
+            )
+          : const SizedBox.shrink(),
+      ),
+      // Data usage widget
+      Selector<SettingsService, bool>(
+        selector: (_, settings) => settings.showDataWidgetInStatusBar,
+        builder: (context, showData, _) => showData
+          ? Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+              decoration: BoxDecoration(
+                color: Colors.black.withOpacity(0.3),
+                borderRadius: BorderRadius.circular(14),
+                border: Border.all(
+                  color: Colors.white.withOpacity(0.12),
+                  width: 1,
+                ),
+              ),
+              child: const DailyDataUsageWidget(),
+            )
+          : const SizedBox.shrink(),
+      ),
+    ],
+  );
+
     return Selector<SettingsService, bool>(
       selector: (_, settings) => settings.autoHideAppBarEnabled,
       builder: (context, autoHide, widget) {
@@ -88,7 +195,9 @@ class FocusAwareAppBarState extends State<FocusAwareAppBar>
 
         return widget!;
       },
-      child: RepaintBoundary(
+      child: Transform.translate(
+        offset: Offset(0, low ? 14 : 0),
+        child: RepaintBoundary(
         child: AppBar(
           // Line the settings glyph up with the left edge of the app tiles below
           // (sections indent 16 + 8 card margin + 8 tile inset = 32dp; the icon
@@ -99,113 +208,12 @@ class FocusAwareAppBarState extends State<FocusAwareAppBar>
           scrolledUnderElevation: 0,
           backgroundColor: Colors.transparent,
           // Left side: Settings, Network indicator, WiFi usage
-          title: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              // Settings button (moved to left side)
-              _FocusableIconButton(
-                icon: Icons.settings_outlined,
-                focusNode: _settingsFocusNode,
-                onPressed: () => SettingsPanel.show(context),
-              ),
-              Selector<SettingsService, bool>(
-                selector: (_, settings) => settings.showInputsWidgetInStatusBar,
-                builder: (context, showInputs, _) => showInputs
-                  ? Consumer<TvInputsService>(
-                      builder: (context, tvInputsService, _) {
-                        if (tvInputsService.hasInputs) {
-                          return Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              const SizedBox(width: 16),
-                              _FocusableIconButton(
-                                icon: Icons.tv_outlined,
-                                focusNode: _inputsFocusNode,
-                                onPressed: () => showDialog(
-                                  context: context,
-                                  builder: (_) => const InputsPanel(),
-                                ),
-                              ),
-                            ],
-                          );
-                        }
-                        return const SizedBox.shrink();
-                      },
-                    )
-                  : const SizedBox.shrink(),
-              ),
-              Selector<SettingsService, (bool, bool)>(
-                selector: (_, settings) => (
-                  settings.showNotificationsWidgetInStatusBar,
-                  settings.autoHideNotificationsWidget
-                ),
-                builder: (context, settingsState, _) {
-                  final (showNotifications, autoHide) = settingsState;
-                  return showNotifications
-                    ? Consumer<NotificationsService>(
-                        builder: (context, notificationsService, _) {
-                          if (notificationsService.hasPermission) {
-                            final count = notificationsService.notifications.length;
-                            if (autoHide && count == 0) {
-                              return const SizedBox.shrink();
-                            }
-                            return Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                const SizedBox(width: 16),
-                                _FocusableIconButton(
-                                  icon: count > 0 ? Icons.notifications_active_outlined : Icons.notifications_outlined,
-                                  focusNode: _notificationsFocusNode,
-                                  badgeCount: count,
-                                  onPressed: () => showDialog(
-                                    context: context,
-                                    builder: (_) => const NotificationsPanel(),
-                                  ),
-                                ),
-                              ],
-                            );
-                          }
-                          return const SizedBox.shrink();
-                        },
-                      )
-                    : const SizedBox.shrink();
-                },
-              ),
-              const SizedBox(width: 16),
-              // Network indicator (conditionally shown)
-              Selector<SettingsService, bool>(
-                selector: (_, settings) => settings.showNetworkIndicatorInStatusBar,
-                builder: (context, showNetwork, _) => showNetwork
-                  ? const Padding(
-                      padding: EdgeInsets.only(right: 12),
-                      child: NetworkWidget(),
-                    )
-                  : const SizedBox.shrink(),
-              ),
-              // Data usage widget
-              Selector<SettingsService, bool>(
-                selector: (_, settings) => settings.showDataWidgetInStatusBar,
-                builder: (context, showData, _) => showData
-                  ? Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-                      decoration: BoxDecoration(
-                        color: Colors.black.withOpacity(0.3),
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(
-                          color: Colors.white.withOpacity(0.12),
-                          width: 1,
-                        ),
-                      ),
-                      child: const DailyDataUsageWidget(),
-                    )
-                  : const SizedBox.shrink(),
-              ),
-            ],
-          ),
+          title: low ? null : status,
           // Right side: Weather and Date/Time
           actions: [
+            if (low) status,
             Padding(
-              padding: const EdgeInsets.only(left: 16, right: 32),
+              padding: EdgeInsets.only(left: low ? 0 : 16, right: low ? 56 : 32),
               child: Row(
                 mainAxisSize: MainAxisSize.min,
                 children: [
@@ -256,7 +264,7 @@ class FocusAwareAppBarState extends State<FocusAwareAppBar>
 
                       return Container(
                         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
-                        decoration: BoxDecoration(
+                        decoration: low ? null : BoxDecoration(
                           color: Colors.black.withOpacity(0.3),
                           borderRadius: BorderRadius.circular(14),
                           border: Border.all(
@@ -295,7 +303,7 @@ class FocusAwareAppBarState extends State<FocusAwareAppBar>
             ),
           ],
         ),
-      ),
+      )),
     );
   }
 }

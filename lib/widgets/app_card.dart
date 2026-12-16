@@ -21,7 +21,9 @@ import 'dart:async';
 import 'package:flauncher/actions.dart';
 import 'package:flauncher/app_image_type.dart';
 import 'package:flauncher/providers/apps_service.dart';
+import 'package:flauncher/providers/look_settings.dart';
 import 'package:flauncher/providers/settings_service.dart';
+import 'package:flauncher/widgets/low_rows.dart';
 import 'package:flauncher/widgets/application_info_panel.dart';
 import 'package:flauncher/widgets/focus_keyboard_listener.dart';
 import 'package:flauncher/widgets/app_card_keys.dart';
@@ -246,6 +248,7 @@ class _AppCardState extends State<AppCard> with TickerProviderStateMixin {
                             transformAlignment: Alignment.center,
                             transform: _scaleTransform(context, themes, constraints.maxWidth),
                             child: Material(
+                          color: RowOpacity.of(context) == null ? null : Colors.transparent,
                           borderRadius: borderRadius,
                           clipBehavior: Clip.antiAlias,
                           elevation: shouldHighlight ? (themes == 'minimal' ? 6 : (themes == 'classic' ? 8 : 16)) : 0,
@@ -312,9 +315,9 @@ class _AppCardState extends State<AppCard> with TickerProviderStateMixin {
                                   onLongPress: () => _onLongPress(context, LogicalKeyboardKey.enter),
                                   onFocusChange: (focused) {
                                     if (!focused) return;
-                                    Scrollable.ensureVisible(
+                                    centerSelected(
                                       context,
-                                      alignment: 0.5,
+                                      vertical: (context.read<LookSettings?>()?.lowRowLayout ?? false) ? lowRowAlignment : 0.5,
                                       curve: Curves.easeOutCubic,
                                       duration: const Duration(milliseconds: 150),
                                     );
@@ -531,8 +534,9 @@ class _AppCardState extends State<AppCard> with TickerProviderStateMixin {
           if (record == null) return const SizedBox();
 
           if (record.$1 == AppImageType.Banner) {
-            return Ink.image(
+            return RowInk(
               image: record.$2,
+              background: true,
               fit: BoxFit.cover,
               onImageError: (e, s) => debugPrint('AppCard banner image error: $e'),
             );
@@ -544,7 +548,7 @@ class _AppCardState extends State<AppCard> with TickerProviderStateMixin {
                 children: [
                   Expanded(
                     flex: 2,
-                    child: Ink.image(
+                    child: RowInk(
                       image: record.$2,
                       height: double.maxFinite,
                       onImageError: (e, s) => debugPrint('AppCard icon image error: $e'),
@@ -554,12 +558,12 @@ class _AppCardState extends State<AppCard> with TickerProviderStateMixin {
                     flex: 3,
                     child: Padding(
                       padding: const EdgeInsets.only(left: 8),
-                      child: Text(
+                      child: RowFade(child: Text(
                         app.name,
                         style: Theme.of(context).textTheme.bodySmall,
                         overflow: TextOverflow.ellipsis,
                         maxLines: 3,
-                      ),
+                      )),
                     ),
                   ),
                 ],

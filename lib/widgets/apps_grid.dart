@@ -26,6 +26,7 @@ import 'package:provider/provider.dart';
 import '../models/app.dart';
 import '../models/category.dart';
 import '../providers/settings_service.dart';
+import 'low_rows.dart';
 import 'category_container_common.dart';
 
 class AppsGrid extends StatelessWidget
@@ -92,7 +93,7 @@ class AppsGrid extends StatelessWidget
             if (showCategoriesTitle) {
               return Padding(
                 padding: const EdgeInsets.only(left: 16, bottom: 8),
-                child: Row(
+                child: RowFade(child: Row(
                   children: [
                     Text(category.name,
                       style: Theme.of(context)
@@ -110,7 +111,7 @@ class AppsGrid extends StatelessWidget
                       ),
                     ],
                   ],
-                ),
+                )),
               );
             }
 

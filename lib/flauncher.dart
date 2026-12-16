@@ -21,10 +21,15 @@ import 'package:flauncher/actions.dart';
 import 'package:flauncher/custom_traversal_policy.dart';
 import 'package:flauncher/providers/apps_service.dart';
 import 'package:flauncher/providers/launcher_state.dart';
+import 'package:flauncher/providers/look_settings.dart';
+import 'package:flauncher/providers/photo_service.dart';
 import 'package:flauncher/providers/wallpaper_service.dart';
 import 'package:flauncher/widgets/apps_grid.dart';
 import 'package:flauncher/widgets/category_row.dart';
+import 'package:flauncher/widgets/idle_screensaver.dart';
 import 'package:flauncher/widgets/launcher_alternative_view.dart';
+import 'package:flauncher/widgets/low_rows.dart';
+import 'package:flauncher/widgets/photo_background.dart';
 import 'package:flauncher/widgets/focus_aware_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -44,6 +49,13 @@ class FLauncher extends StatefulWidget {
 
 class _FLauncherState extends State<FLauncher> {
   final GlobalKey<FocusAwareAppBarState> _appBarKey = GlobalKey();
+  final ValueNotifier<int> _selectedRow = ValueNotifier(0);
+
+  @override
+  void dispose() {
+    _selectedRow.dispose();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) => Actions(
@@ -52,7 +64,14 @@ class _FLauncherState extends State<FLauncher> {
         onInvoke: (_) => _appBarKey.currentState?.focusSettings(),
       ),
     },
-    child: FocusTraversalGroup(
+    child: IdleScreensaver(
+      after: context.select<LookSettings?, Duration>((look) => look?.idleScreensaver ?? Duration.zero),
+      onIdle: () => context.read<AppsService>().startAmbientMode(),
+      child: _home(context),
+    ),
+  );
+
+  Widget _home(BuildContext context) => FocusTraversalGroup(
       policy: RowByRowTraversalPolicy(),
       child: Stack(
         children: [
@@ -62,7 +81,7 @@ class _FLauncherState extends State<FLauncher> {
               isComplex: true,
               painter: const _NoPainter(),
               child: Consumer<WallpaperService>(
-                builder: (_, wallpaperService, __) => _wallpaper(context, wallpaperService)
+                builder: (context, wallpaperService, __) => _wallpaper(context, wallpaperService)
               ),
             ),
           ),
@@ -94,11 +113,11 @@ class _FLauncherState extends State<FLauncher> {
                                   // Lazy: only sections near the viewport are
                                   // built. cacheExtent keeps the next row laid
                                   // out so D-pad up/down can find it.
-                                  ListView(
+                                  LayoutBuilder(builder: (context, constraints) => ListView(
                                     physics: const ClampingScrollPhysics(),
                                     // Inset inside the list, not around it: the list clips at its
                                     // edge and would cut the focused tile's shadow.
-                                    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+                                    padding: _listPadding(context, constraints.maxHeight, appsService.launcherSections),
                                     cacheExtent: 400,
                                     children: _sections(
                                         appsService.launcherSections,
@@ -107,7 +126,7 @@ class _FLauncherState extends State<FLauncher> {
                                             hasContinuingPrograms,
                                         continueWatchingOrder:
                                             cwSettings.order),
-                                  ),
+                                  )),
                             ),
                     );
                     }
@@ -121,7 +140,6 @@ class _FLauncherState extends State<FLauncher> {
           )
         ]
       )
-    ),
   );
 
   List<Widget> _sections(
@@ -190,7 +208,21 @@ class _FLauncherState extends State<FLauncher> {
       firstCategoryFound = true;
     }
 
-    return children;
+    final dimmed = context.read<LookSettings?>()?.dimmedRowOpacity ?? 1;
+    if (dimmed == 1) return children;
+    var row = 0;
+    return [
+      for (final child in children)
+        child is SizedBox ? child : DimmedRow(key: child is Padding ? child.child!.key : child.key,
+            selected: _selectedRow, index: row++, opacity: dimmed, child: child),
+    ];
+  }
+
+  EdgeInsets _listPadding(BuildContext context, double height, List<LauncherSection> sections) {
+    final look = context.watch<LookSettings?>();
+    if (look == null || !look.lowRowLayout) return const EdgeInsets.fromLTRB(16, 8, 16, 0);
+    final rows = sections.whereType<Category>();
+    return EdgeInsets.fromLTRB(40, lowRowTopPadding(height, (rows.isEmpty ? 110 : rows.first.rowHeight).toDouble()), 40, 24);
   }
 
   Widget _wallpaper(BuildContext context, WallpaperService wallpaperService) {
@@ -207,6 +239,11 @@ class _FLauncherState extends State<FLauncher> {
     }
     else {
       background = Container(key: const Key("background"), decoration: BoxDecoration(gradient: wallpaperService.gradient.gradient));
+    }
+
+    final photos = context.watch<PhotoService?>();
+    if (photos?.current != null) {
+      background = PhotoBackground(photo: photos!.current!, onUnreadable: photos.reject, placeholder: background);
     }
 
     return Stack(

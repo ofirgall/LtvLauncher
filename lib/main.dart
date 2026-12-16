@@ -34,7 +34,10 @@ import 'package:flauncher/providers/watch_next_service.dart';
 import 'package:flauncher/providers/weather_service.dart';
 import 'package:flauncher/providers/backup_service.dart';
 import 'package:flauncher/providers/adb_config_service.dart';
+import 'package:flauncher/providers/look_settings.dart';
+import 'package:flauncher/providers/photo_service.dart';
 import 'package:flutter/material.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/date_symbol_data_local.dart';
@@ -122,6 +125,10 @@ Future<void> main() async {
             create: (context) => AdbConfigService(context.read<BackupService>(),
                 context.read<SettingsService>(), context.read<AppsService>()),
             lazy: false),
+        ChangeNotifierProvider<LookSettings?>(
+            create: (context) => LookSettings(sharedPreferences, context.read<SettingsService>())),
+        ChangeNotifierProvider<PhotoService?>(
+            create: (context) => PhotoService(context.read<LookSettings?>()!, getApplicationSupportDirectory)),
         ChangeNotifierProvider(create: (_) => LauncherState()),
         ChangeNotifierProvider(create: (_) => NetworkService(fLauncherChannel)),
         ChangeNotifierProvider(
