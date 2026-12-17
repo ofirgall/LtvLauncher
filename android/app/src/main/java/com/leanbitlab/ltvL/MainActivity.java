@@ -109,6 +109,7 @@ public class MainActivity extends FlutterActivity {
         Log.w(EMBED_TAG, "no picture within " + EMBED_TIMEOUT_MS + " ms, showing the photos");
         embedGaveUp = true;
         releaseEmbed(true);
+        publishPlayback(false);
     };
 
     private final KeepAwake keepAwake = new KeepAwake(
@@ -243,6 +244,7 @@ public class MainActivity extends FlutterActivity {
             Log.w(EMBED_TAG, "attach gave no picture, showing the photos");
             embedGaveUp = true;
             releaseEmbed(true);
+            publishPlayback(false);
             return;
         }
         embedSurface.setChildSurfacePackage(pkg);
@@ -252,7 +254,11 @@ public class MainActivity extends FlutterActivity {
         publishPlayback(true);
     }
 
-    /** Tells Aerial Views to stop, and says the playback isn't there. [unbind] ends the connection too. */
+    /**
+     * Tells Aerial Views to stop. [unbind] ends the connection too. The home screen stays see-through:
+     * on the way back Aerial Views shows its last picture at once, which beats the photos showing
+     * first and then going. Only a failure to attach brings the photos back.
+     */
     private void releaseEmbed(boolean unbind) {
         sMainHandler.removeCallbacks(embedTimeout);
         embedGeneration++;
@@ -260,7 +266,6 @@ public class MainActivity extends FlutterActivity {
         embedAttaching = false;
         embedShown = false;
         setRowsHiddenState(false, 0);
-        publishPlayback(false);
         if (wasAttaching) embedCall(TX_DETACH, null);
         if (unbind && embedBound) {
             try { unbindService(embedConnection); } catch (Throwable t) { Log.w(EMBED_TAG, "unbind failed", t); }
