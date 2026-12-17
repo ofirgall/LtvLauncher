@@ -15,6 +15,7 @@ import 'package:flauncher/providers/tv_inputs_service.dart';
 import 'package:flauncher/providers/wallpaper_service.dart';
 import 'package:flauncher/providers/watch_next_service.dart';
 import 'package:flauncher/providers/weather_service.dart';
+import 'package:flauncher/widgets/app_card.dart';
 import 'package:flauncher/widgets/rows_fade.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -229,12 +230,12 @@ void main() {
       expect(playback.mode, RowsMode.shown);
     });
 
-    testWidgets('keys that reach Flutter while the rows are hidden do nothing but Up and Down', (tester) async {
+    testWidgets('keys that reach Flutter while the rows are hidden do nothing but Up, Down and OK', (tester) async {
       await pump(tester);
       final focused = FocusManager.instance.primaryFocus;
       await hide(tester);
       channel.calls.clear();
-      for (final key in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.select, LogicalKeyboardKey.enter]) {
+      for (final key in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.space, LogicalKeyboardKey.escape]) {
         await tester.sendKeyEvent(key);
         await tester.pump(const Duration(seconds: 1));
       }
@@ -244,6 +245,59 @@ void main() {
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
       await elapse(tester, 700);
       expect(FocusManager.instance.primaryFocus, same(focused));
+    });
+
+    for (final key in [LogicalKeyboardKey.select, LogicalKeyboardKey.enter, LogicalKeyboardKey.numpadEnter]) {
+      testWidgets('${key.keyLabel.isEmpty ? key.debugName : key.keyLabel} brings the rows back with the same app selected, without opening it', (tester) async {
+        await pump(tester);
+        final focused = FocusManager.instance.primaryFocus;
+        await hide(tester);
+        channel.calls.clear();
+
+        await tester.sendKeyEvent(key);
+        await tester.pump();
+        expect(playback.mode, RowsMode.waiting);
+        expect(channel.calls, ['shown']);
+        await elapse(tester, 700);
+        expect(playback.mode, RowsMode.shown);
+        expect(FocusManager.instance.primaryFocus, same(focused));
+        await tester.pump(const Duration(milliseconds: 300));
+        verifyNever(apps.launchApp(any));
+      });
+    }
+
+    testWidgets('a held OK is swallowed, repeats and release too, and the tile is not activated when the rows are back', (tester) async {
+      await pump(tester);
+      // The first app is the one selected, as the remote would leave it
+      FocusManager.instance.rootScope.descendants
+          .firstWhere((n) => n.canRequestFocus && n.context != null && find.ancestor(of: find.byWidget(n.context!.widget), matching: find.byType(AppCard)).evaluate().isNotEmpty)
+          .requestFocus();
+      await tester.pump();
+      final focused = FocusManager.instance.primaryFocus;
+      expect(focused?.context?.widget, isNot(isA<FocusScope>()));
+      await hide(tester);
+      channel.calls.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      // held past the wait and the fade, with repeats arriving the whole time
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.select);
+      }
+      expect(playback.mode, RowsMode.shown);
+      expect(FocusManager.instance.primaryFocus, isNot(same(focused)), reason: 'the focus waits for the release');
+      expect(channel.calls, ['shown']);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(FocusManager.instance.primaryFocus, same(focused));
+      // the tile opens its app a moment after a press (150 ms)
+      await tester.pump(const Duration(milliseconds: 300));
+      verifyNever(apps.launchApp(any));
+
+      // the next OK is the tile's again
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      await tester.pump(const Duration(milliseconds: 300));
+      verify(apps.launchApp(any)).called(1);
+      await tester.pump(const Duration(milliseconds: 600)); // the card's own reset timer
     });
 
     testWidgets('a held Down brings the rows back once, and moves nothing until they are fading in', (tester) async {
@@ -353,7 +407,7 @@ void main() {
       await pump(tester);
       await hide(tester);
       expect(rows.hasFocus, isFalse);
-      for (final key in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.select, LogicalKeyboardKey.escape]) {
+      for (final key in [LogicalKeyboardKey.arrowLeft, LogicalKeyboardKey.arrowRight, LogicalKeyboardKey.space, LogicalKeyboardKey.escape]) {
         await tester.sendKeyEvent(key);
       }
       await tester.pump(const Duration(seconds: 1));
@@ -369,6 +423,24 @@ void main() {
       expect(rows.hasPrimaryFocus, isTrue);
       await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
       expect(received, [LogicalKeyboardKey.arrowRight]);
+    });
+
+    testWidgets('OK brings the rows back and neither its press, repeats nor release reach them', (tester) async {
+      await pump(tester);
+      await hide(tester);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.select);
+      for (var i = 0; i < 10; i++) {
+        await tester.pump(const Duration(milliseconds: 100));
+        await tester.sendKeyRepeatEvent(LogicalKeyboardKey.select);
+      }
+      expect(playback.mode, RowsMode.shown);
+      expect(rows.hasPrimaryFocus, isFalse);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.select);
+      await tester.pump();
+      expect(received, isEmpty);
+      expect(rows.hasPrimaryFocus, isTrue);
+      await tester.sendKeyEvent(LogicalKeyboardKey.select);
+      expect(received, [LogicalKeyboardKey.select]);
     });
 
     testWidgets('the rows are see-through while hidden, and opaque again once back', (tester) async {

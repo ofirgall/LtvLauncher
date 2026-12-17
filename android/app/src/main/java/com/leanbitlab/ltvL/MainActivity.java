@@ -379,9 +379,8 @@ public class MainActivity extends FlutterActivity {
             int used = forwardEmbedKey(event.getKeyCode(), event.getAction(), event.getRepeatCount());
             if (used == 1) return true;
             if (used == 0) {
-                int code = event.getKeyCode();
-                // A key Aerial Views doesn't use: only Up and Down do anything, and they bring the rows back.
-                if (code != android.view.KeyEvent.KEYCODE_DPAD_UP && code != android.view.KeyEvent.KEYCODE_DPAD_DOWN) return true;
+                // A key Aerial Views doesn't use: only Up, Down and OK do anything, and they bring the rows back.
+                if (!EmbedKeys.passesToFlutter(event.getKeyCode())) return true;
             }
         }
         return super.dispatchKeyEvent(event);

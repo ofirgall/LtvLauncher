@@ -30,11 +30,13 @@ class RowsFade extends StatelessWidget {
 }
 
 /// Keeps the keys from the rows while they're hidden. The activity forwards every key to Aerial Views
-/// first, so the ones that get here are the ones it didn't use: Up and Down bring the rows back,
-/// and nothing else does anything.
+/// first, so the ones that get here are the ones it didn't use: Up, Down and OK (Select, Enter, Numpad
+/// Enter) bring the rows back, and nothing else does anything.
 ///
 /// The focus moves to an invisible node while the rows are hidden, because a key press can't be
 /// kept from the focused tile any other way, and goes back to where it was when the rows return.
+/// A key that brought the rows back keeps being swallowed (its repeats and its release) until it is
+/// let go, and only then does the focus go back, so OK can't also open the focused tile.
 class HiddenRowsKeys extends StatefulWidget {
   final Widget child;
 
@@ -49,6 +51,18 @@ class _HiddenRowsKeysState extends State<HiddenRowsKeys> {
   PlaybackService? _playback;
   RowsMode _last = RowsMode.shown;
   FocusNode? _restore;
+
+  // Keys that brought the rows back and haven't been released yet, and whether the focus waits for that
+  final Set<LogicalKeyboardKey> _wakeKeys = {};
+  bool _restorePending = false;
+
+  static final Set<LogicalKeyboardKey> _wakers = {
+    LogicalKeyboardKey.arrowUp,
+    LogicalKeyboardKey.arrowDown,
+    LogicalKeyboardKey.select,
+    LogicalKeyboardKey.enter,
+    LogicalKeyboardKey.numpadEnter,
+  };
 
   @override
   void initState() {
@@ -81,31 +95,59 @@ class _HiddenRowsKeysState extends State<HiddenRowsKeys> {
       _restore = focused == _sink ? null : focused;
       _sink.requestFocus();
     } else if (away && (mode == RowsMode.fadingIn || mode == RowsMode.shown)) {
-      final restore = _restore;
-      _restore = null;
-      if (restore != null && restore.context != null && restore.canRequestFocus) {
-        restore.requestFocus();
-      } else if (_sink.hasPrimaryFocus) {
-        _sink.unfocus();
+      if (_wakeKeys.isEmpty) {
+        _restoreFocus();
+      } else {
+        _restorePending = true;
       }
     }
     _last = mode;
   }
 
+  void _restoreFocus() {
+    _restorePending = false;
+    final restore = _restore;
+    _restore = null;
+    if (restore != null && restore.context != null && restore.canRequestFocus) {
+      restore.requestFocus();
+    } else if (_sink.hasPrimaryFocus) {
+      _sink.unfocus();
+    }
+  }
+
   // A key while the rows are fading out means they're still wanted.
   bool _onKey(KeyEvent event) {
     if (event is KeyDownEvent && _playback?.mode == RowsMode.hiding) _playback!.cancelHide();
+    // A key let go before the focus is due back is done with; after that the sink sees its release itself
+    if (event is KeyUpEvent && !_restorePending) _wakeKeys.remove(event.logicalKey);
     return false;
   }
 
   KeyEventResult _onSinkKey(FocusNode node, KeyEvent event) {
     final playback = _playback;
+    final key = event.logicalKey;
+    // The release (or repeat) of the key that brought the rows back: nobody else gets it
+    if (_wakeKeys.contains(key)) {
+      if (event is KeyUpEvent) {
+        _wakeKeys.remove(key);
+        if (_wakeKeys.isEmpty && _restorePending) _restoreFocus();
+      }
+      return KeyEventResult.handled;
+    }
     // Only while the rows are hidden or coming back: otherwise this is just an ancestor of the rows.
-    if (playback == null || (playback.mode != RowsMode.hidden && playback.mode != RowsMode.waiting)) {
+    final away = playback != null && (playback.mode == RowsMode.hidden || playback.mode == RowsMode.waiting);
+    if (!away) {
+      // Another key while the rows are back but the focus still waits for a release: it can go now
+      if (_restorePending && event is KeyDownEvent) {
+        _wakeKeys.clear();
+        _restoreFocus();
+      }
       return KeyEventResult.ignored;
     }
-    final upOrDown = event.logicalKey == LogicalKeyboardKey.arrowUp || event.logicalKey == LogicalKeyboardKey.arrowDown;
-    if (event is KeyDownEvent && upOrDown) playback.show();
+    if (event is KeyDownEvent && _wakers.contains(key)) {
+      _wakeKeys.add(key);
+      playback.show();
+    }
     return KeyEventResult.handled;
   }
 
