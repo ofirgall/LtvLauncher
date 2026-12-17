@@ -34,13 +34,8 @@ import '../mocks.mocks.dart';
 class FakePlaybackChannel extends PlaybackChannel {
   final available = StreamController<bool>.broadcast();
   final calls = <String>[];
-  ({int? sleepTimeoutMs, int? screenOffTimeoutMs}) settings = (sleepTimeoutMs: 14400000, screenOffTimeoutMs: 600000);
-
   @override
   Stream<bool> availability() => available.stream;
-
-  @override
-  Future<({int? sleepTimeoutMs, int? screenOffTimeoutMs})> sleepSettings() async => settings;
 
   @override
   Future<void> setRowsHidden(bool hidden, {Duration keepAwake = Duration.zero}) async =>
@@ -53,23 +48,37 @@ void main() {
     binding.platformDispatcher.textScaleFactorTestValue = 0.8;
   });
 
-  group('keep-awake cap', () {
-    test("is the TV's sleep time less its screen-off time", () {
-      // This TV: sleep_timeout 4 h, screen_off_timeout 10 min.
-      expect(keepAwakeCap(sleepTimeoutMs: 14400000, screenOffTimeoutMs: 600000), const Duration(hours: 3, minutes: 50));
+  group('keep_awake_seconds', () {
+    Future<LookSettings> look(Map<String, Object> values) async {
+      SharedPreferences.setMockInitialValues(values);
+      return LookSettings(await SharedPreferences.getInstance(), ChangeNotifier());
+    }
+
+    test('is 60 seconds until set', () async {
+      expect((await look({})).keepAwake, const Duration(seconds: 60));
     });
 
-    test('is 4 h less the screen-off time when the sleep time is missing or not positive', () {
-      const expected = Duration(hours: 3, minutes: 50);
-      expect(keepAwakeCap(sleepTimeoutMs: null, screenOffTimeoutMs: 600000), expected);
-      expect(keepAwakeCap(sleepTimeoutMs: 0, screenOffTimeoutMs: 600000), expected);
-      expect(keepAwakeCap(sleepTimeoutMs: -1, screenOffTimeoutMs: 600000), expected);
+    test('is read in seconds, and 0 means the screen is not kept on', () async {
+      expect((await look({'keep_awake_seconds': 300})).keepAwake, const Duration(minutes: 5));
+      expect((await look({'keep_awake_seconds': 0})).keepAwake, Duration.zero);
     });
 
-    test('is never negative, and nothing is taken off when the screen-off time is missing', () {
-      expect(keepAwakeCap(sleepTimeoutMs: 300000, screenOffTimeoutMs: 600000), Duration.zero);
-      expect(keepAwakeCap(sleepTimeoutMs: 300000, screenOffTimeoutMs: null), const Duration(minutes: 5));
-      expect(keepAwakeCap(sleepTimeoutMs: null, screenOffTimeoutMs: -5), const Duration(hours: 4));
+    test('a wrong type or out-of-range number is harmless', () async {
+      expect((await look({'keep_awake_seconds': 'x'})).keepAwake, const Duration(seconds: 60));
+      expect((await look({'keep_awake_seconds': -5})).keepAwake, Duration.zero);
+      expect((await look({'keep_awake_seconds': 999999})).keepAwake, const Duration(hours: 24));
+    });
+
+    testWidgets('is what the rows tell Aerial Views when they have hidden', (tester) async {
+      final channel = FakePlaybackChannel();
+      final playback = PlaybackService(channel, keepAwake: () => const Duration(seconds: 45));
+      addTearDown(playback.dispose);
+      channel.available.add(true);
+      await tester.pump();
+      playback.hide();
+      await tester.pump(const Duration(milliseconds: 600));
+      await tester.pump();
+      expect(channel.calls, ['hidden 45000']);
     });
   });
 
@@ -88,7 +97,7 @@ void main() {
       SharedPreferences.setMockInitialValues({'idle_screensaver_seconds': idleSeconds});
       final look = LookSettings(await SharedPreferences.getInstance(), ChangeNotifier());
       channel = FakePlaybackChannel();
-      playback = PlaybackService(channel);
+      playback = PlaybackService(channel, keepAwake: () => look.keepAwake);
       addTearDown(playback.dispose);
       apps = mkAppService() as MockAppsService;
       when(apps.startAmbientMode()).thenAnswer((_) async {});
@@ -169,8 +178,8 @@ void main() {
       expect(channel.calls, isEmpty);
       await elapse(tester, 100);
       expect(playback.mode, RowsMode.hidden);
-      // The cap is this TV's 4 h sleep time less its 10 min screen-off time.
-      expect(channel.calls, ['hidden ${const Duration(hours: 3, minutes: 50).inMilliseconds}']);
+      // keep_awake_seconds is 60 until set.
+      expect(channel.calls, ['hidden 60000']);
       verifyNever(apps.startAmbientMode());
       await tester.pumpAndSettle();
       expect(find.byType(RowsFade), findsNWidgets(2));

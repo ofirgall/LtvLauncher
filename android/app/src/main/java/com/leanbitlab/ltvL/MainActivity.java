@@ -103,7 +103,6 @@ public class MainActivity extends FlutterActivity {
     private EventChannel.EventSink playbackSink;
     // Set once the rows have faded out. Every key goes to Aerial Views first until it's cleared.
     private volatile boolean rowsHidden = false;
-    private long keepAwakeMs = 0;
 
     private final Runnable embedTimeout = () -> {
         if (embedShown) return;
@@ -112,8 +111,22 @@ public class MainActivity extends FlutterActivity {
         releaseEmbed(true);
     };
 
-    private final Runnable releaseKeepAwake = () ->
-            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    private final KeepAwake keepAwake = new KeepAwake(
+            on -> {
+                if (on) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            },
+            new KeepAwake.Timer() {
+                private Runnable pending;
+                @Override public void cancel() {
+                    if (pending != null) sMainHandler.removeCallbacks(pending);
+                    pending = null;
+                }
+                @Override public void after(long ms, Runnable task) {
+                    pending = task;
+                    sMainHandler.postDelayed(task, ms);
+                }
+            });
 
     private final android.content.ServiceConnection embedConnection = new android.content.ServiceConnection() {
         @Override public void onServiceConnected(ComponentName name, android.os.IBinder service) {
@@ -297,53 +310,25 @@ public class MainActivity extends FlutterActivity {
 
     /**
      * The rows are gone (true) or on their way back (false). While they're gone every key goes to
-     * Aerial Views first, and the screen is kept on for [keepAwake] ms after the last key.
+     * Aerial Views first, and the screen is kept on for [keepAwakeMs] ms after the last key.
      */
-    private void setRowsHiddenState(boolean hidden, long keepAwake) {
-        sMainHandler.removeCallbacks(releaseKeepAwake);
+    private void setRowsHiddenState(boolean hidden, long keepAwakeMs) {
         rowsHidden = hidden;
-        keepAwakeMs = hidden ? keepAwake : 0;
-        if (hidden) {
-            armKeepAwake();
-        } else {
-            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        }
-    }
-
-    /** Keeps the screen on until the cap after now. Called for every key while the rows are hidden. */
-    private void armKeepAwake() {
-        sMainHandler.removeCallbacks(releaseKeepAwake);
-        if (!rowsHidden || keepAwakeMs <= 0) {
-            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-            return;
-        }
-        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-        sMainHandler.postDelayed(releaseKeepAwake, keepAwakeMs);
-    }
-
-    private Map<String, Integer> sleepSettings() {
-        Map<String, Integer> values = new HashMap<>();
-        try {
-            values.put("sleepTimeoutMs", Settings.Secure.getInt(getContentResolver(), "sleep_timeout"));
-        } catch (Throwable ignored) { }
-        try {
-            values.put("screenOffTimeoutMs", Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT));
-        } catch (Throwable ignored) { }
-        return values;
+        if (hidden) keepAwake.rowsHidden(keepAwakeMs);
+        else keepAwake.clear();
     }
 
     private void configurePlayback(BinaryMessenger messenger) {
         new MethodChannel(messenger, PLAYBACK_METHOD_CHANNEL).setMethodCallHandler((call, result) -> {
             switch (call.method) {
-                case "sleepSettings" -> result.success(sleepSettings());
                 case "setRowsHidden" -> {
                     boolean hidden = Boolean.TRUE.equals(call.argument("hidden"));
-                    Number keepAwake = call.argument("keepAwakeMs");
+                    Number keepAwakeMs = call.argument("keepAwakeMs");
                     if (hidden && !embedShown) {
                         result.success(null);
                         return;
                     }
-                    setRowsHiddenState(hidden, keepAwake == null ? 0 : keepAwake.longValue());
+                    setRowsHiddenState(hidden, keepAwakeMs == null ? 0 : keepAwakeMs.longValue());
                     if (embedShown) embedCall(TX_ROWS_HIDDEN, data -> data.writeInt(hidden ? 1 : 0));
                     result.success(null);
                 }
@@ -390,7 +375,7 @@ public class MainActivity extends FlutterActivity {
     @Override
     public boolean dispatchKeyEvent(android.view.KeyEvent event) {
         if (rowsHidden && embedShown) {
-            armKeepAwake();
+            keepAwake.key();
             int used = forwardEmbedKey(event.getKeyCode(), event.getAction(), event.getRepeatCount());
             if (used == 1) return true;
             if (used == 0) {

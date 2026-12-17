@@ -1,7 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
-/// Settings for the photo background, the low row layout and the idle screensaver.
+/// Settings for the photo background, the low row layout, the idle screensaver and keeping the screen on.
 /// They're only changed through the configuration, which keeps every stored preference,
 /// and they're all off until set.
 class LookSettings extends ChangeNotifier {
@@ -15,6 +15,10 @@ class LookSettings extends ChangeNotifier {
   bool lowRowLayout = false;
   double dimmedRowOpacity = 1;
   Duration idleScreensaver = Duration.zero;
+
+  /// How long the screen stays on after the last key while the home screen's rows are hidden.
+  /// Zero lets the TV's own screen-off time run as usual.
+  Duration keepAwake = const Duration(seconds: 60);
 
   bool get photosEnabled => photoFeedUrl.isNotEmpty && photoInterval > Duration.zero;
 
@@ -35,11 +39,12 @@ class LookSettings extends ChangeNotifier {
     lowRowLayout = _get('low_row_layout', false);
     dimmedRowOpacity = _get('dimmed_row_percent', 100).clamp(0, 100) / 100;
     idleScreensaver = Duration(seconds: _get('idle_screensaver_seconds', 0).clamp(0, 24 * 3600));
-    return [photoFeedUrl, photoInterval, lowRowLayout, dimmedRowOpacity, idleScreensaver];
+    keepAwake = Duration(seconds: _get('keep_awake_seconds', 60).clamp(0, 24 * 3600));
+    return [photoFeedUrl, photoInterval, lowRowLayout, dimmedRowOpacity, idleScreensaver, keepAwake];
   }
 
   void _onReloaded() {
-    final before = [photoFeedUrl, photoInterval, lowRowLayout, dimmedRowOpacity, idleScreensaver];
+    final before = [photoFeedUrl, photoInterval, lowRowLayout, dimmedRowOpacity, idleScreensaver, keepAwake];
     if (!listEquals(before, _read())) notifyListeners();
   }
 

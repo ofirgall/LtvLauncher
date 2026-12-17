@@ -130,7 +130,11 @@ Future<void> main() async {
             create: (context) => LookSettings(sharedPreferences, context.read<SettingsService>())),
         ChangeNotifierProvider<PhotoService?>(
             create: (context) => PhotoService(context.read<LookSettings?>()!, getApplicationSupportDirectory)),
-        ChangeNotifierProvider<PlaybackService?>(create: (_) => PlaybackService(PlaybackChannel())),
+        ChangeNotifierProvider<PlaybackService?>(
+            create: (context) {
+              final look = context.read<LookSettings?>();
+              return PlaybackService(PlaybackChannel(), keepAwake: () => look?.keepAwake ?? const Duration(seconds: 60));
+            }),
         ChangeNotifierProvider(create: (_) => LauncherState()),
         ChangeNotifierProvider(create: (_) => NetworkService(fLauncherChannel)),
         ChangeNotifierProvider(

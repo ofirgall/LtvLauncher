@@ -25,19 +25,6 @@ const rowsFadeOut = Duration(milliseconds: 600);
 const rowsFadeInDelay = Duration(milliseconds: 200);
 const rowsFadeIn = Duration(milliseconds: 400);
 
-/// How long the screen may be kept on, when the TV has no sleep time set.
-const defaultSleepTimeout = Duration(hours: 4);
-
-/// How long after the last key the screen stays on while the rows are hidden: the TV's sleep
-/// time less its screen-off time, which is when the system screensaver would have started
-/// and then put the TV to sleep. Never negative, and zero means the screen isn't kept on.
-Duration keepAwakeCap({int? sleepTimeoutMs, int? screenOffTimeoutMs}) {
-  final sleep = sleepTimeoutMs == null || sleepTimeoutMs <= 0 ? defaultSleepTimeout : Duration(milliseconds: sleepTimeoutMs);
-  final screenOff = Duration(milliseconds: (screenOffTimeoutMs ?? 0) < 0 ? 0 : screenOffTimeoutMs ?? 0);
-  final cap = sleep - screenOff;
-  return cap.isNegative ? Duration.zero : cap;
-}
-
 /// The Android side of the playback behind the home screen.
 class PlaybackChannel {
   static const _method = MethodChannel('me.efesser.flauncher/playback');
@@ -46,19 +33,9 @@ class PlaybackChannel {
   /// True once a picture from Aerial Views is showing, false when it isn't or stopped.
   Stream<bool> availability() => _events.receiveBroadcastStream().map((value) => value == true);
 
-  /// The TV's `sleep_timeout` and `screen_off_timeout` settings, in milliseconds, when they exist.
-  Future<({int? sleepTimeoutMs, int? screenOffTimeoutMs})> sleepSettings() async {
-    try {
-      final values = await _method.invokeMapMethod<String, int>('sleepSettings');
-      return (sleepTimeoutMs: values?['sleepTimeoutMs'], screenOffTimeoutMs: values?['screenOffTimeoutMs']);
-    } catch (e) {
-      debugPrint('PlaybackChannel.sleepSettings failed: $e');
-      return (sleepTimeoutMs: null, screenOffTimeoutMs: null);
-    }
-  }
-
   /// Tells Aerial Views the rows are gone or back, and from now on has the activity forward
-  /// every key to it, or none. [keepAwake] is how long the screen is kept on after the last key.
+  /// every key to it, or none. [keepAwake] is how long the screen is kept on after the last key;
+  /// zero doesn't keep it on.
   Future<void> setRowsHidden(bool hidden, {Duration keepAwake = Duration.zero}) async {
     try {
       await _method.invokeMethod('setRowsHidden', {'hidden': hidden, 'keepAwakeMs': keepAwake.inMilliseconds});
@@ -72,6 +49,9 @@ class PlaybackChannel {
 /// Everything falls back to the photos and the system screensaver while it isn't available.
 class PlaybackService extends ChangeNotifier {
   final PlaybackChannel _channel;
+
+  /// How long the screen stays on after the last key while the rows are hidden.
+  final Duration Function() _keepAwake;
   StreamSubscription<bool>? _subscription;
   Timer? _timer;
 
@@ -79,7 +59,7 @@ class PlaybackService extends ChangeNotifier {
   RowsMode _mode = RowsMode.shown;
   int _run = 0;
 
-  PlaybackService(this._channel) {
+  PlaybackService(this._channel, {Duration Function()? keepAwake}) : _keepAwake = keepAwake ?? (() => Duration.zero) {
     _subscription = _channel.availability().listen(_setAvailable, onError: (_) => _setAvailable(false));
   }
 
@@ -112,12 +92,9 @@ class PlaybackService extends ChangeNotifier {
     if (!_available || _mode != RowsMode.shown) return;
     final run = ++_run;
     _set(RowsMode.hiding);
-    final settingsRead = _channel.sleepSettings();
     await _wait(rowsFadeOut);
-    final settings = await settingsRead;
     if (run != _run) return;
-    final cap = keepAwakeCap(sleepTimeoutMs: settings.sleepTimeoutMs, screenOffTimeoutMs: settings.screenOffTimeoutMs);
-    await _channel.setRowsHidden(true, keepAwake: cap);
+    await _channel.setRowsHidden(true, keepAwake: _keepAwake());
     if (run != _run) return;
     _set(RowsMode.hidden);
   }
