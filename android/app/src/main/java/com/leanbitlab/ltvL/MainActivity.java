@@ -79,6 +79,330 @@ import android.service.notification.StatusBarNotification;
 import android.content.ComponentName;
 
 public class MainActivity extends FlutterActivity {
+    // ---- Aerial Views drawn behind the rows, from its own process, through SurfaceControlViewHost ----
+    // Binder protocol: design.md of the my-rpi change "launcher-aerial-background", "The binder interface".
+    private static final String EMBED_TAG = "AvEmbedHost";
+    private static final String EMBED_PACKAGE = "com.neilturner.aerialviews";
+    private static final String EMBED_ACTION = "com.neilturner.aerialviews.EMBED";
+    private static final String EMBED_DESCRIPTOR = "com.neilturner.aerialviews.embed.IEmbed";
+    private static final int TX_ATTACH = 1, TX_KEY = 2, TX_DETACH = 3, TX_ROWS_HIDDEN = 4;
+    private static final long EMBED_TIMEOUT_MS = 5000;
+    private static final String PLAYBACK_METHOD_CHANNEL = "me.efesser.flauncher/playback";
+    private static final String PLAYBACK_EVENT_CHANNEL = "me.efesser.flauncher/event_playback";
+    // One thread, so attaches never overlap.
+    private static final ExecutorService sEmbedExecutor = Executors.newSingleThreadExecutor();
+
+    private android.view.SurfaceView embedSurface;
+    private android.os.IBinder embedBinder;
+    private boolean embedBound = false;
+    private boolean embedAttaching = false;   // an attach call is out, or its package is shown
+    private boolean embedShown = false;       // the SurfacePackage is in the SurfaceView
+    private boolean embedGaveUp = false;      // no picture within 5 s, until the next onStart
+    private int embedGeneration = 0;          // changes at every start and stop, so late replies are dropped
+    private boolean playbackAvailable = false;
+    private EventChannel.EventSink playbackSink;
+    // Set once the rows have faded out. Every key goes to Aerial Views first until it's cleared.
+    private volatile boolean rowsHidden = false;
+    private long keepAwakeMs = 0;
+
+    private final Runnable embedTimeout = () -> {
+        if (embedShown) return;
+        Log.w(EMBED_TAG, "no picture within " + EMBED_TIMEOUT_MS + " ms, showing the photos");
+        embedGaveUp = true;
+        releaseEmbed(true);
+    };
+
+    private final Runnable releaseKeepAwake = () ->
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+
+    private final android.content.ServiceConnection embedConnection = new android.content.ServiceConnection() {
+        @Override public void onServiceConnected(ComponentName name, android.os.IBinder service) {
+            Log.i(EMBED_TAG, "connected");
+            embedBinder = service;
+            attachEmbedIfReady();
+        }
+        @Override public void onServiceDisconnected(ComponentName name) {
+            Log.w(EMBED_TAG, "disconnected");
+            embedBinder = null;
+            embedAttaching = false;
+            embedShown = false;
+            setRowsHiddenState(false, 0);
+            publishPlayback(false);
+        }
+        @Override public void onBindingDied(ComponentName name) {
+            Log.w(EMBED_TAG, "binding died");
+            onServiceDisconnected(name);
+        }
+        @Override public void onNullBinding(ComponentName name) {
+            Log.w(EMBED_TAG, "no binder");
+            publishPlayback(false);
+        }
+    };
+
+    private final android.view.SurfaceHolder.Callback embedHolderCallback = new android.view.SurfaceHolder.Callback() {
+        @Override public void surfaceCreated(android.view.SurfaceHolder holder) { }
+        @Override public void surfaceChanged(android.view.SurfaceHolder holder, int format, int w, int h) {
+            attachEmbedIfReady();
+        }
+        @Override public void surfaceDestroyed(android.view.SurfaceHolder holder) {
+            // Stays bound: a new surface attaches again. onStop does the unbinding.
+            releaseEmbed(false);
+        }
+    };
+
+    private void publishPlayback(boolean available) {
+        if (playbackAvailable == available) return;
+        playbackAvailable = available;
+        if (playbackSink != null) playbackSink.success(available);
+    }
+
+    private void startEmbed() {
+        embedGeneration++;
+        embedGaveUp = false;
+        embedShown = false;
+        embedAttaching = false;
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            publishPlayback(false);
+            return;
+        }
+        Intent intent = new Intent(EMBED_ACTION).setPackage(EMBED_PACKAGE);
+        try {
+            embedBound = bindService(intent, embedConnection, Context.BIND_AUTO_CREATE);
+        } catch (Throwable t) {
+            Log.e(EMBED_TAG, "bindService failed", t);
+            embedBound = false;
+        }
+        Log.i(EMBED_TAG, "bindService -> " + embedBound);
+        if (!embedBound) {
+            // Either Aerial Views isn't installed or the permission isn't granted. Either way: photos.
+            try { unbindService(embedConnection); } catch (Throwable ignored) { }
+            publishPlayback(false);
+            return;
+        }
+        sMainHandler.postDelayed(embedTimeout, EMBED_TIMEOUT_MS);
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    private void attachEmbedIfReady() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return;
+        final android.os.IBinder binder = embedBinder;
+        if (binder == null || embedSurface == null || embedAttaching || embedGaveUp) return;
+        final int w = embedSurface.getWidth(), h = embedSurface.getHeight();
+        if (w <= 0 || h <= 0 || !embedSurface.getHolder().getSurface().isValid()) return;
+        final android.os.IBinder token = embedSurface.getHostToken();
+        if (token == null) return;
+        embedAttaching = true;
+        final int generation = embedGeneration;
+        final int displayId = getDisplay() != null ? getDisplay().getDisplayId() : 0;
+        // Off the main thread: Aerial Views builds its views while this call waits.
+        sEmbedExecutor.execute(() -> {
+            android.os.Parcel data = android.os.Parcel.obtain();
+            android.os.Parcel reply = android.os.Parcel.obtain();
+            android.view.SurfaceControlViewHost.SurfacePackage pkg = null;
+            try {
+                data.writeInterfaceToken(EMBED_DESCRIPTOR);
+                data.writeStrongBinder(token);
+                data.writeInt(displayId);
+                data.writeInt(w);
+                data.writeInt(h);
+                binder.transact(TX_ATTACH, data, reply, 0);
+                reply.readException();
+                pkg = reply.readTypedObject(android.view.SurfaceControlViewHost.SurfacePackage.CREATOR);
+            } catch (Throwable t) {
+                Log.e(EMBED_TAG, "attach failed", t);
+            } finally {
+                data.recycle();
+                reply.recycle();
+            }
+            final android.view.SurfaceControlViewHost.SurfacePackage result = pkg;
+            sMainHandler.post(() -> onEmbedAttached(generation, result));
+        });
+    }
+
+    @android.annotation.SuppressLint("NewApi")
+    private void onEmbedAttached(int generation, android.view.SurfaceControlViewHost.SurfacePackage pkg) {
+        if (generation != embedGeneration || !embedAttaching) {
+            // Stopped, or the surface went, while Aerial Views was building. It was already told to detach.
+            if (pkg != null) pkg.release();
+            return;
+        }
+        if (pkg == null || embedSurface == null) {
+            Log.w(EMBED_TAG, "attach gave no picture, showing the photos");
+            embedGaveUp = true;
+            releaseEmbed(true);
+            return;
+        }
+        embedSurface.setChildSurfacePackage(pkg);
+        embedShown = true;
+        sMainHandler.removeCallbacks(embedTimeout);
+        Log.i(EMBED_TAG, "showing the playback");
+        publishPlayback(true);
+    }
+
+    /** Tells Aerial Views to stop, and says the playback isn't there. [unbind] ends the connection too. */
+    private void releaseEmbed(boolean unbind) {
+        sMainHandler.removeCallbacks(embedTimeout);
+        embedGeneration++;
+        final boolean wasAttaching = embedAttaching;
+        embedAttaching = false;
+        embedShown = false;
+        setRowsHiddenState(false, 0);
+        publishPlayback(false);
+        if (wasAttaching) embedCall(TX_DETACH, null);
+        if (unbind && embedBound) {
+            try { unbindService(embedConnection); } catch (Throwable t) { Log.w(EMBED_TAG, "unbind failed", t); }
+            embedBound = false;
+            embedBinder = null;
+        }
+    }
+
+    /** One-way call that needs no answer. */
+    private void embedCall(int code, java.util.function.Consumer<android.os.Parcel> writer) {
+        final android.os.IBinder binder = embedBinder;
+        if (binder == null) return;
+        android.os.Parcel data = android.os.Parcel.obtain();
+        try {
+            data.writeInterfaceToken(EMBED_DESCRIPTOR);
+            if (writer != null) writer.accept(data);
+            binder.transact(code, data, null, android.os.IBinder.FLAG_ONEWAY);
+        } catch (Throwable t) {
+            Log.w(EMBED_TAG, "call " + code + " failed", t);
+        } finally {
+            data.recycle();
+        }
+    }
+
+    /** 1 if Aerial Views used the key, 0 if it's ours, -1 if it couldn't be asked. */
+    private int forwardEmbedKey(int keyCode, int action, int repeatCount) {
+        final android.os.IBinder binder = embedBinder;
+        if (binder == null) return -1;
+        android.os.Parcel data = android.os.Parcel.obtain();
+        android.os.Parcel reply = android.os.Parcel.obtain();
+        try {
+            data.writeInterfaceToken(EMBED_DESCRIPTOR);
+            data.writeInt(keyCode);
+            data.writeInt(action);
+            data.writeInt(repeatCount);
+            binder.transact(TX_KEY, data, reply, 0);
+            reply.readException();
+            return reply.readInt() != 0 ? 1 : 0;
+        } catch (Throwable t) {
+            Log.w(EMBED_TAG, "key failed", t);
+            return -1;
+        } finally {
+            data.recycle();
+            reply.recycle();
+        }
+    }
+
+    /**
+     * The rows are gone (true) or on their way back (false). While they're gone every key goes to
+     * Aerial Views first, and the screen is kept on for [keepAwake] ms after the last key.
+     */
+    private void setRowsHiddenState(boolean hidden, long keepAwake) {
+        sMainHandler.removeCallbacks(releaseKeepAwake);
+        rowsHidden = hidden;
+        keepAwakeMs = hidden ? keepAwake : 0;
+        if (hidden) {
+            armKeepAwake();
+        } else {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        }
+    }
+
+    /** Keeps the screen on until the cap after now. Called for every key while the rows are hidden. */
+    private void armKeepAwake() {
+        sMainHandler.removeCallbacks(releaseKeepAwake);
+        if (!rowsHidden || keepAwakeMs <= 0) {
+            getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+            return;
+        }
+        getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        sMainHandler.postDelayed(releaseKeepAwake, keepAwakeMs);
+    }
+
+    private Map<String, Integer> sleepSettings() {
+        Map<String, Integer> values = new HashMap<>();
+        try {
+            values.put("sleepTimeoutMs", Settings.Secure.getInt(getContentResolver(), "sleep_timeout"));
+        } catch (Throwable ignored) { }
+        try {
+            values.put("screenOffTimeoutMs", Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_OFF_TIMEOUT));
+        } catch (Throwable ignored) { }
+        return values;
+    }
+
+    private void configurePlayback(BinaryMessenger messenger) {
+        new MethodChannel(messenger, PLAYBACK_METHOD_CHANNEL).setMethodCallHandler((call, result) -> {
+            switch (call.method) {
+                case "sleepSettings" -> result.success(sleepSettings());
+                case "setRowsHidden" -> {
+                    boolean hidden = Boolean.TRUE.equals(call.argument("hidden"));
+                    Number keepAwake = call.argument("keepAwakeMs");
+                    if (hidden && !embedShown) {
+                        result.success(null);
+                        return;
+                    }
+                    setRowsHiddenState(hidden, keepAwake == null ? 0 : keepAwake.longValue());
+                    if (embedShown) embedCall(TX_ROWS_HIDDEN, data -> data.writeInt(hidden ? 1 : 0));
+                    result.success(null);
+                }
+                default -> result.notImplemented();
+            }
+        });
+        addStreamHandler(messenger, PLAYBACK_EVENT_CHANNEL, new EventChannel.StreamHandler() {
+            @Override public void onListen(Object arguments, EventChannel.EventSink events) {
+                playbackSink = events;
+                events.success(playbackAvailable);
+            }
+            @Override public void onCancel(Object arguments) { playbackSink = null; }
+        });
+    }
+
+    @Override
+    public io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode getBackgroundMode() {
+        // See-through, so the SurfaceView behind the FlutterView shows.
+        return io.flutter.embedding.android.FlutterActivityLaunchConfigs.BackgroundMode.transparent;
+    }
+
+    @Override
+    protected void onCreate(android.os.Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        android.view.ViewGroup content = findViewById(android.R.id.content);
+        embedSurface = new android.view.SurfaceView(this);
+        embedSurface.getHolder().addCallback(embedHolderCallback);
+        content.addView(embedSurface, 0, new android.view.ViewGroup.LayoutParams(
+                android.view.ViewGroup.LayoutParams.MATCH_PARENT, android.view.ViewGroup.LayoutParams.MATCH_PARENT));
+    }
+
+    @Override
+    protected void onStart() {
+        super.onStart();
+        startEmbed();
+    }
+
+    @Override
+    protected void onStop() {
+        releaseEmbed(true);
+        super.onStop();
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(android.view.KeyEvent event) {
+        if (rowsHidden && embedShown) {
+            armKeepAwake();
+            int used = forwardEmbedKey(event.getKeyCode(), event.getAction(), event.getRepeatCount());
+            if (used == 1) return true;
+            if (used == 0) {
+                int code = event.getKeyCode();
+                // A key Aerial Views doesn't use: only Up and Down do anything, and they bring the rows back.
+                if (code != android.view.KeyEvent.KEYCODE_DPAD_UP && code != android.view.KeyEvent.KEYCODE_DPAD_DOWN) return true;
+            }
+        }
+        return super.dispatchKeyEvent(event);
+    }
+    // ---- end of the playback behind the rows ----
+
     private final String METHOD_CHANNEL = "me.efesser.flauncher/method";
     private final String APPS_EVENT_CHANNEL = "me.efesser.flauncher/event_apps";
     private final String NETWORK_EVENT_CHANNEL = "me.efesser.flauncher/event_network";
@@ -151,6 +475,7 @@ public class MainActivity extends FlutterActivity {
 
         BinaryMessenger messenger = flutterEngine.getDartExecutor().getBinaryMessenger();
         ConfigProvider.attach(flutterEngine);
+        configurePlayback(messenger);
 
         new MethodChannel(messenger, METHOD_CHANNEL).setMethodCallHandler((call, result) -> {
             switch (call.method) {

@@ -24,6 +24,7 @@ import 'package:provider/provider.dart';
 
 import '../widgets/settings/back_button_actions.dart';
 import 'apps_service.dart';
+import 'playback_service.dart';
 
 class LauncherState extends ChangeNotifier
 {
@@ -69,7 +70,13 @@ class LauncherState extends ChangeNotifier
           launcherState.toggleLauncherVisibility();
           break;
         case BACK_BUTTON_ACTION_SCREENSAVER:
-          appsService.startAmbientMode();
+          // With the playback behind the rows, Back hides them; the system screensaver is the fallback.
+          final playback = context.read<PlaybackService?>();
+          if (playback != null && playback.available) {
+            playback.hide();
+          } else {
+            appsService.startAmbientMode();
+          }
           break;
       }
     }

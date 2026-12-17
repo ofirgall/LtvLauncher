@@ -28,6 +28,9 @@
         android:name="android.hardware.wifi"
         android:required="false" />
 
+    <!-- Declared by our Aerial Views fork: lets this launcher bind to its playback service. -->
+    <uses-permission android:name="com.neilturner.aerialviews.permission.EMBED" />
+
     <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
 
@@ -47,6 +50,7 @@
     <uses-permission android:name="org.breezyweather.READ_PROVIDER" />
 
     <queries>
+        <package android:name="com.neilturner.aerialviews" />
         <package android:name="org.breezyweather" />
         <intent>
             <action android:name="android.intent.action.MAIN" />

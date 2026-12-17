@@ -36,6 +36,7 @@ import 'package:flauncher/providers/backup_service.dart';
 import 'package:flauncher/providers/adb_config_service.dart';
 import 'package:flauncher/providers/look_settings.dart';
 import 'package:flauncher/providers/photo_service.dart';
+import 'package:flauncher/providers/playback_service.dart';
 import 'package:flutter/material.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:provider/provider.dart';
@@ -129,6 +130,7 @@ Future<void> main() async {
             create: (context) => LookSettings(sharedPreferences, context.read<SettingsService>())),
         ChangeNotifierProvider<PhotoService?>(
             create: (context) => PhotoService(context.read<LookSettings?>()!, getApplicationSupportDirectory)),
+        ChangeNotifierProvider<PlaybackService?>(create: (_) => PlaybackService(PlaybackChannel())),
         ChangeNotifierProvider(create: (_) => LauncherState()),
         ChangeNotifierProvider(create: (_) => NetworkService(fLauncherChannel)),
         ChangeNotifierProvider(

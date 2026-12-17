@@ -23,6 +23,7 @@ import 'package:flauncher/providers/apps_service.dart';
 import 'package:flauncher/providers/launcher_state.dart';
 import 'package:flauncher/providers/look_settings.dart';
 import 'package:flauncher/providers/photo_service.dart';
+import 'package:flauncher/providers/playback_service.dart';
 import 'package:flauncher/providers/wallpaper_service.dart';
 import 'package:flauncher/widgets/apps_grid.dart';
 import 'package:flauncher/widgets/category_row.dart';
@@ -30,6 +31,7 @@ import 'package:flauncher/widgets/idle_screensaver.dart';
 import 'package:flauncher/widgets/launcher_alternative_view.dart';
 import 'package:flauncher/widgets/low_rows.dart';
 import 'package:flauncher/widgets/photo_background.dart';
+import 'package:flauncher/widgets/rows_fade.dart';
 import 'package:flauncher/widgets/focus_aware_app_bar.dart';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
@@ -64,10 +66,20 @@ class _FLauncherState extends State<FLauncher> {
         onInvoke: (_) => _appBarKey.currentState?.focusSettings(),
       ),
     },
-    child: IdleScreensaver(
-      after: context.select<LookSettings?, Duration>((look) => look?.idleScreensaver ?? Duration.zero),
-      onIdle: () => context.read<AppsService>().startAmbientMode(),
-      child: _home(context),
+    child: HiddenRowsKeys(
+      child: IdleScreensaver(
+        after: context.select<LookSettings?, Duration>((look) => look?.idleScreensaver ?? Duration.zero),
+        onIdle: () {
+          // With the playback behind the rows, being left alone hides them. Without it, the system screensaver starts.
+          final playback = context.read<PlaybackService?>();
+          if (playback != null && playback.available) {
+            playback.hide();
+          } else {
+            context.read<AppsService>().startAmbientMode();
+          }
+        },
+        child: _home(context),
+      ),
     ),
   );
 
@@ -85,7 +97,7 @@ class _FLauncherState extends State<FLauncher> {
               ),
             ),
           ),
-          Consumer<LauncherState>(
+          RowsFade(child: Consumer<LauncherState>(
             builder: (_, state, child) => Visibility(
               child: child!,
               replacement: const Center(
@@ -137,7 +149,7 @@ class _FLauncherState extends State<FLauncher> {
                 )
               )
             )
-          )
+          ))
         ]
       )
   );
@@ -226,6 +238,25 @@ class _FLauncherState extends State<FLauncher> {
   }
 
   Widget _wallpaper(BuildContext context, WallpaperService wallpaperService) {
+    final shade = DecoratedBox(
+      decoration: BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topCenter,
+          end: Alignment.bottomCenter,
+          colors: [
+            Colors.black.withOpacity(0.35),
+            Colors.black.withOpacity(0.15),
+            Colors.black.withOpacity(0.45),
+          ],
+        ),
+      ),
+    );
+    // Aerial Views' playback shows through the see-through window, so only the rows' shading
+    // is drawn, and it goes with the rows. Without the playback, the photos and wallpaper are drawn.
+    if (context.watch<PlaybackService?>()?.available ?? false) {
+      return RowsFade(child: SizedBox.expand(child: shade));
+    }
+
     Widget background;
     if (wallpaperService.wallpaper != null) {
       final physicalSize = MediaQuery.sizeOf(context);
@@ -246,25 +277,7 @@ class _FLauncherState extends State<FLauncher> {
       background = PhotoBackground(photo: photos!.current!, onUnreadable: photos.reject, placeholder: background);
     }
 
-    return Stack(
-      fit: StackFit.expand,
-      children: [
-        background,
-        DecoratedBox(
-          decoration: BoxDecoration(
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [
-                Colors.black.withOpacity(0.35),
-                Colors.black.withOpacity(0.15),
-                Colors.black.withOpacity(0.45),
-              ],
-            ),
-          ),
-        ),
-      ],
-    );
+    return Stack(fit: StackFit.expand, children: [background, shade]);
   }
 
   Widget _emptyState(BuildContext context) {
