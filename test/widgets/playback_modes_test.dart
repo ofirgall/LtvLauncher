@@ -34,9 +34,13 @@ import '../mocks.mocks.dart';
 /// Stands in for the Android side: records what the launcher tells it, and says when the playback is there.
 class FakePlaybackChannel extends PlaybackChannel {
   final available = StreamController<bool>.broadcast();
+  final back = StreamController<void>.broadcast();
   final calls = <String>[];
   @override
   Stream<bool> availability() => available.stream;
+
+  @override
+  Stream<void> rowsBack() => back.stream;
 
   @override
   Future<void> setRowsHidden(bool hidden, {Duration keepAwake = Duration.zero}) async =>
@@ -336,6 +340,17 @@ void main() {
       await becomeAvailable(tester, false);
       expect(playback.mode, RowsMode.shown);
       expect(find.byType(Image), findsOneWidget);
+    });
+
+    testWidgets('leaving the home screen with the rows hidden brings them back, and the playback stays', (tester) async {
+      await pump(tester);
+      await hide(tester);
+      channel.back.add(null);
+      await tester.pump();
+      expect(playback.mode, RowsMode.shown);
+      expect(playback.available, isTrue);
+      // Still see-through: the photos are not drawn while the playback is behind
+      expect(find.byType(Image), findsNothing);
     });
 
     testWidgets('the time to idle starts again after the rows come back', (tester) async {

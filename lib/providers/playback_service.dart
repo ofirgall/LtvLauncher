@@ -30,8 +30,14 @@ class PlaybackChannel {
   static const _method = MethodChannel('me.efesser.flauncher/playback');
   static const _events = EventChannel('me.efesser.flauncher/event_playback');
 
+  // One stream from Android, read by both getters below: a second listen would replace the first.
+  late final Stream<dynamic> _stream = _events.receiveBroadcastStream();
+
   /// True once a picture from Aerial Views is showing, false when it isn't or stopped.
-  Stream<bool> availability() => _events.receiveBroadcastStream().map((value) => value == true);
+  Stream<bool> availability() => _stream.where((value) => value is bool).map((value) => value == true);
+
+  /// The home screen was left: the rows are back at once, while the playback stays available.
+  Stream<void> rowsBack() => _stream.where((value) => value == 'rowsBack').map((_) {});
 
   /// Tells Aerial Views the rows are gone or back, and from now on has the activity forward
   /// every key to it, or none. [keepAwake] is how long the screen is kept on after the last key;
@@ -53,6 +59,7 @@ class PlaybackService extends ChangeNotifier {
   /// How long the screen stays on after the last key while the rows are hidden.
   final Duration Function() _keepAwake;
   StreamSubscription<bool>? _subscription;
+  StreamSubscription<void>? _rowsBackSubscription;
   Timer? _timer;
 
   bool _available = false;
@@ -61,6 +68,7 @@ class PlaybackService extends ChangeNotifier {
 
   PlaybackService(this._channel, {Duration Function()? keepAwake}) : _keepAwake = keepAwake ?? (() => Duration.zero) {
     _subscription = _channel.availability().listen(_setAvailable, onError: (_) => _setAvailable(false));
+    _rowsBackSubscription = _channel.rowsBack().listen((_) => _rowsBackNow(), onError: (_) {});
   }
 
   bool get available => _available;
@@ -79,6 +87,13 @@ class PlaybackService extends ChangeNotifier {
       _mode = RowsMode.shown;
     }
     notifyListeners();
+  }
+
+  /// Left with the rows hidden: they are there again when the home screen comes back.
+  void _rowsBackNow() {
+    _run++;
+    _timer?.cancel();
+    if (_mode != RowsMode.shown) _set(RowsMode.shown);
   }
 
   void _set(RowsMode mode) {
@@ -133,6 +148,7 @@ class PlaybackService extends ChangeNotifier {
     _run++;
     _timer?.cancel();
     _subscription?.cancel();
+    _rowsBackSubscription?.cancel();
     super.dispose();
   }
 }

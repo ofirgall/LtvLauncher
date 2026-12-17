@@ -266,6 +266,8 @@ public class MainActivity extends FlutterActivity {
         embedAttaching = false;
         embedShown = false;
         setRowsHiddenState(false, 0);
+        // The playback stays "available", so Flutter is told apart that the rows are back
+        if (playbackSink != null) playbackSink.success("rowsBack");
         if (wasAttaching) embedCall(TX_DETACH, null);
         if (unbind && embedBound) {
             try { unbindService(embedConnection); } catch (Throwable t) { Log.w(EMBED_TAG, "unbind failed", t); }
