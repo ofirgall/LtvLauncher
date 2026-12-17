@@ -298,7 +298,7 @@ public class MainActivity extends FlutterActivity {
             data.writeInt(repeatCount);
             binder.transact(TX_KEY, data, reply, 0);
             reply.readException();
-            return reply.readInt() != 0 ? 1 : 0;
+            return EmbedKeys.normalizeReply(reply.readInt());
         } catch (Throwable t) {
             Log.w(EMBED_TAG, "key failed", t);
             return -1;
@@ -377,7 +377,12 @@ public class MainActivity extends FlutterActivity {
         if (rowsHidden && embedShown) {
             keepAwake.key();
             int used = forwardEmbedKey(event.getKeyCode(), event.getAction(), event.getRepeatCount());
-            if (used == 1) return true;
+            if (used == EmbedKeys.REPLY_USED_START_SCREENSAVER) {
+                // Aerial Views can't start an activity from the background; it has switched the screensaver, we start it
+                startAmbientMode();
+                return true;
+            }
+            if (used == EmbedKeys.REPLY_USED) return true;
             if (used == 0) {
                 // A key Aerial Views doesn't use: only Up, Down and OK do anything, and they bring the rows back.
                 if (!EmbedKeys.passesToFlutter(event.getKeyCode())) return true;

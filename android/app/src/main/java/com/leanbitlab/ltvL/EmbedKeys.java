@@ -23,4 +23,16 @@ final class EmbedKeys {
                 return false;
         }
     }
+
+    static final int REPLY_NOT_USED = 0;
+    static final int REPLY_USED = 1;
+    /** Used, and the launcher must start the screensaver now (Aerial Views already switched the setting). */
+    static final int REPLY_USED_START_SCREENSAVER = 2;
+
+    /** The key reply as the launcher acts on it: 0, 1 or 2; any other non-zero value counts as "used". */
+    static int normalizeReply(int raw) {
+        if (raw == REPLY_NOT_USED) return REPLY_NOT_USED;
+        if (raw == REPLY_USED_START_SCREENSAVER) return REPLY_USED_START_SCREENSAVER;
+        return REPLY_USED;
+    }
 }
